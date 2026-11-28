@@ -1,0 +1,18 @@
+# Contexto de build enviado ao Docker: só o necessário para as imagens.
+.git
+.idea
+.vscode
+.venv
+venv
+**/__pycache__
+**/*.pyc
+db/
+*.sqlite3
+tests/
+frontend/node_modules
+frontend/build
+frontend/cypress
+frontend/coverage
+*.md
+.env
+docker-compose.yml
