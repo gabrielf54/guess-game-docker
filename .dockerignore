@@ -1,4 +1,3 @@
-# Contexto de build enviado ao Docker: só o necessário para as imagens.
 .git
 .idea
 .vscode

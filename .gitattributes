@@ -1,7 +1,6 @@
 * text=auto
 *.sh text eol=lf
 *.conf text eol=lf
-# Arquivos usados dentro dos containers: sempre LF, mesmo com checkout no Windows.
 Dockerfile text eol=lf
 *.yml text eol=lf
 .env text eol=lf

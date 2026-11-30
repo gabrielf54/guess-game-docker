@@ -13,9 +13,7 @@ bin/
 *.lock
 
 
-# Arquivos da conteinerização: precisam ser versionados.
-# Versões antigas deste .gitignore ignoravam Dockerfile* e docker-compose*;
-# as exceções abaixo garantem que eles entrem no repositório.
+# arquivos do docker
 !Dockerfile
 !frontend/Dockerfile
 !docker-compose.yml

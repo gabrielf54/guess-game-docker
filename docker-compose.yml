@@ -1,6 +1,4 @@
-# Jogo de adivinhação: NGINX (frontend + proxy reverso) -> N instâncias do
-# backend Flask -> Postgres com volume próprio.
-# Versões e parâmetros ficam no arquivo .env.
+# versões e configurações no .env
 name: guess-game
 
 services:
@@ -45,14 +43,11 @@ services:
       FLASK_DB_PASSWORD: ${POSTGRES_PASSWORD:-guess_secret}
     depends_on:
       db:
-        # O backend abre a conexão com o banco ao iniciar: só sobe com o banco pronto.
         condition: service_healthy
-        # Se o banco for recriado (ex.: troca de versão), o backend reinicia e reconecta.
         restart: true
     networks:
       - app
       - data
-    # Sem "ports": o backend só é acessível pelo NGINX.
     deploy:
       replicas: ${BACKEND_REPLICAS:-3}
       resources:
@@ -83,15 +78,11 @@ services:
           memory: 128M
 
 volumes:
-  # Dados do Postgres: sobrevivem a "docker compose down" (só somem com "down -v").
   pgdata:
 
 networks:
-  # Rede de entrada: só o NGINX, que publica a porta no host.
   web:
-  # NGINX <-> backend. internal: sem saída para fora do Docker.
   app:
     internal: true
-  # backend <-> Postgres. O NGINX não enxerga o banco.
   data:
     internal: true

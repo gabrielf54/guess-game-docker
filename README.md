@@ -10,7 +10,7 @@ O README original do jogo está em [README-ORIGINAL.md](README-ORIGINAL.md).
 
 Depois do `docker compose up`, o jogo fica em:
 
-**http://localhost:8000**
+http://localhost:8000
 
 - Frontend: `http://localhost:8000/` (rotas `/maker` e `/breaker`)
 - API, pelo mesmo NGINX: `http://localhost:8000/api/...` (ex.: `http://localhost:8000/api/health`)
@@ -20,23 +20,10 @@ A porta do host é a variável `HTTP_PORT` do `.env`.
 ## Arquitetura
 
 ```
-                 navegador
-                     │  http://localhost:8000
-                     ▼
-        ┌──────────────────────────┐   rede "web"
-        │ frontend (NGINX)         │
-        │  /      → build do React │
-        │  /api/  → upstream       │
-        └────────────┬─────────────┘
-                     │ round robin       rede "app" (internal)
-        ┌────────────┼─────────────┐
-        ▼            ▼             ▼
-   backend-1     backend-2     backend-3     (Flask + gunicorn)
-        └────────────┼─────────────┘
-                     │                    rede "data" (internal)
-                     ▼
-               db (Postgres) ── volume "pgdata"
+navegador -> nginx (porta 8000) -> backend x3 -> postgres (volume pgdata)
 ```
+
+Redes: `web` (só o nginx), `app` (nginx e backend) e `data` (backend e banco).
 
 ## Arquivos
 
@@ -61,11 +48,7 @@ A porta do host é a variável `HTTP_PORT` do `.env`.
 
 ### Frontend chamando a API pelo mesmo endereço
 
-O frontend chama `${REACT_APP_BACKEND_URL}/create` e `${REACT_APP_BACKEND_URL}/guess/<id>`. Essa variável é fixada no build com o valor `/api`. As chamadas vão para o mesmo NGINX que entregou a página, e o NGINX repassa ao backend tirando o prefixo: `/api/create` → `/create`. Com isso:
-
-- não há CORS, porque página e API têm a mesma origem;
-- o backend não fica exposto no host;
-- as rotas do React (`/maker`, `/breaker`) não se misturam com as da API.
+O frontend chama `${REACT_APP_BACKEND_URL}/create` e `${REACT_APP_BACKEND_URL}/guess/<id>`. Essa variável é fixada no build com o valor `/api`. As chamadas vão para o mesmo NGINX que entregou a página, e o NGINX repassa ao backend tirando o prefixo (`/api/create` vira `/create`). Assim não precisa de CORS e o backend não fica exposto no host.
 
 ### Balanceamento de carga
 
@@ -159,7 +142,7 @@ docker compose down -v     # também apaga o volume (perde os jogos)
 
 ## Como testar o que foi pedido
 
-**Balanceamento** (cada requisição vai para uma instância diferente):
+### Balanceamento
 
 ```bash
 for i in 1 2 3 4 5 6; do curl -s -D - -o /dev/null http://localhost:8000/api/health | grep -i x-upstream; done
@@ -167,7 +150,7 @@ docker compose logs frontend | grep upstream=      # log do NGINX
 docker compose logs backend | grep "POST /guess"   # cada linha mostra a réplica (backend-1, -2, -3)
 ```
 
-**Persistência:**
+### Persistência
 
 ```bash
 docker compose down
@@ -175,7 +158,7 @@ docker compose up -d
 # um game_id criado antes continua funcionando
 ```
 
-**Reinício automático** (o processo principal do container morre e o Docker o sobe de novo):
+### Reinício automático
 
 ```bash
 docker exec guess-game-backend-2 sh -c 'kill 1'
@@ -185,9 +168,9 @@ docker inspect -f '{{.RestartCount}}' guess-game-backend-2
 
 Enquanto a instância está fora, o NGINX manda as jogadas para as outras duas.
 
-Observação: `docker kill` e `docker stop` contam como **parada manual**, e o Docker não aplica a política de restart a containers parados manualmente (comportamento documentado do Docker). Para simular uma queda, mate o processo de dentro do container, como acima. Um container parado manualmente volta com `docker compose up -d`.
+Obs.: `docker kill` e `docker stop` contam como parada manual e o restart não vale para eles, por isso o teste mata o processo de dentro do container.
 
-**Escalar o backend** sem reiniciar o NGINX:
+### Escalar o backend
 
 ```bash
 docker compose up -d --scale backend=5
@@ -197,7 +180,7 @@ docker compose up -d --scale backend=5
 
 O procedimento é sempre: trocar a tag no `.env` e rodar `docker compose up -d`. O Compose recria só o serviço cuja imagem mudou; o volume do banco é mantido.
 
-**Backend** (ex.: nova versão do código ou da imagem base):
+### Backend
 
 ```bash
 # .env: BACKEND_VERSION=1.0.0  ->  BACKEND_VERSION=1.1.0
@@ -207,7 +190,7 @@ docker compose up -d
 
 Só os containers `backend-*` são recriados. O NGINX encontra os IPs novos pelo DNS, sem reiniciar.
 
-**Frontend / NGINX** (ex.: novo build do React ou nova versão do NGINX):
+### Frontend / NGINX
 
 ```bash
 # .env: FRONTEND_VERSION=1.0.0 -> 1.1.0   (e, se for o caso, NGINX_VERSION=1.28.3-alpine -> 1.28.4-alpine)
@@ -215,7 +198,7 @@ docker compose build frontend
 docker compose up -d
 ```
 
-**Banco** (imagem oficial, não tem build):
+### Banco
 
 ```bash
 # .env: POSTGRES_VERSION=16.16-alpine -> 16.17-alpine
@@ -224,9 +207,9 @@ docker compose up -d
 
 O Compose baixa a imagem nova, recria o `db` com o mesmo volume e reinicia o backend (`depends_on: restart: true`) para ele reconectar. Troca de versão menor (16.x → 16.y) é só a tag. Troca de versão maior (16 → 17) muda o formato dos arquivos do Postgres: é preciso migrar os dados antes (`pg_dump`/`pg_restore` ou `pg_upgrade`).
 
-**Por que `build <serviço>` e depois `up -d`, e não `up -d --build`:** o `--build` reconstrói todas as imagens. Mesmo sem mudança, o BuildKit grava metadados novos (attestations) e a imagem ganha outro ID, então o Compose recriaria também os serviços que não mudaram. Construindo só o serviço alterado, só ele é recriado.
+Usei `build <serviço>` e depois `up -d` porque o `up -d --build` reconstrói tudo e acaba recriando serviços que não mudaram.
 
-**Voltar uma versão:** basta pôr a tag anterior no `.env` e rodar `docker compose up -d` (a imagem antiga continua no Docker local).
+Para voltar uma versão, é só pôr a tag anterior no `.env` e rodar `docker compose up -d` (a imagem antiga continua no Docker local).
 
 ## Código da aplicação sem alteração
 

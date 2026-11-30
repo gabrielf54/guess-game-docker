@@ -1,16 +1,6 @@
-"""Healthcheck do container do backend.
-
-A aplicação abre uma única conexão com o Postgres quando sobe e não reconecta.
-Se o banco reiniciar, a rota /health continua respondendo "ok", mas toda jogada
-passa a dar erro 500. Por isso o teste aqui passa pelo banco:
-
-1. garante que existe um jogo-sentinela "healthcheck" na tabela game;
-2. faz uma jogada nele pela API do próprio container (POST /guess/healthcheck),
-   o que usa a conexão da aplicação com o banco.
-
-Depois de MAX_FALHAS falhas seguidas, o script encerra o processo principal
-(gunicorn, PID 1). O container sai e a política "restart: unless-stopped" do
-Compose o sobe de novo, com uma conexão nova. O código da aplicação não muda.
+"""Healthcheck do backend: faz uma jogada passando pelo banco.
+A app não reconecta se o postgres reiniciar, então depois de 3 falhas
+mata o gunicorn (PID 1) e o restart do compose sobe o container de novo.
 """
 import json
 import os
@@ -21,13 +11,13 @@ import urllib.request
 
 import psycopg2
 
-CONTADOR = pathlib.Path("/tmp/healthcheck-falhas")
-MAX_FALHAS = int(os.environ.get("HEALTHCHECK_MAX_FALHAS", "3"))
-JOGO = "healthcheck"
-SENHA_BASE64 = "aGVhbHRoY2hlY2s="  # base64 de "healthcheck", como o backend grava
+FAIL_FILE = pathlib.Path("/tmp/healthcheck-fails")
+MAX_FAILS = int(os.environ.get("HEALTHCHECK_MAX_FAILS", "3"))
+GAME_ID = "healthcheck"
+PASSWORD_B64 = "aGVhbHRoY2hlY2s="
 
 
-def garantir_jogo_sentinela():
+def ensure_game():
     conn = psycopg2.connect(
         dbname=os.environ["FLASK_DB_NAME"],
         user=os.environ["FLASK_DB_USER"],
@@ -41,41 +31,41 @@ def garantir_jogo_sentinela():
             cur.execute(
                 "INSERT INTO game (game_id, password, attempts) VALUES (%s, %s, 0) "
                 "ON CONFLICT (game_id) DO NOTHING",
-                (JOGO, SENHA_BASE64),
+                (GAME_ID, PASSWORD_B64),
             )
     finally:
         conn.close()
 
 
-def jogar_pela_api():
+def guess_via_api():
     req = urllib.request.Request(
-        f"http://127.0.0.1:5000/guess/{JOGO}",
+        f"http://127.0.0.1:5000/guess/{GAME_ID}",
         data=json.dumps({"guess": "healthcheck"}).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=2) as resp:
-        resultado = json.load(resp).get("result")
-    if resultado != "Correct":
-        raise RuntimeError(f"resposta inesperada: {resultado}")
+        result = json.load(resp).get("result")
+    if result != "Correct":
+        raise RuntimeError(f"unexpected result: {result}")
 
 
 def main():
     try:
-        garantir_jogo_sentinela()
-        jogar_pela_api()
-    except Exception as erro:  # qualquer falha conta
-        falhas = int(CONTADOR.read_text() or 0) + 1 if CONTADOR.exists() else 1
-        print(f"healthcheck falhou ({falhas}/{MAX_FALHAS}): {erro}")
-        if falhas >= MAX_FALHAS:
-            CONTADOR.unlink(missing_ok=True)
-            print("encerrando o processo principal para o container reiniciar")
+        ensure_game()
+        guess_via_api()
+    except Exception as err:
+        fails = int(FAIL_FILE.read_text() or 0) + 1 if FAIL_FILE.exists() else 1
+        print(f"healthcheck failed ({fails}/{MAX_FAILS}): {err}")
+        if fails >= MAX_FAILS:
+            FAIL_FILE.unlink(missing_ok=True)
+            print("killing gunicorn")
             os.kill(1, signal.SIGTERM)
         else:
-            CONTADOR.write_text(str(falhas))
+            FAIL_FILE.write_text(str(fails))
         sys.exit(1)
 
-    CONTADOR.unlink(missing_ok=True)
+    FAIL_FILE.unlink(missing_ok=True)
     print("ok")
 
 
